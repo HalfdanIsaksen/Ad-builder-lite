@@ -176,7 +176,7 @@ const Timeline: React.FC = () => {
 
         for (let i = 0; i <= timeline.duration; i += step) {
             ticks.push(
-                <div key={i} className="absolute flex flex-col items-center" style={{ left: i * pixelsPerSecond }}>
+                <div key={i} className="absolute flex flex-col items-start" style={{ left: i * pixelsPerSecond }}>
                     <div className="w-px h-3 bg-gray-400" />
                     <span className="text-xs text-gray-500 mt-1">{formatTime(i)}</span>
                 </div>
@@ -618,7 +618,7 @@ const KeyframeMarker: React.FC<{
             className={`absolute w-2 h-2 ${colorClass} rounded-full cursor-pointer`}
             style={{
                 left: keyframe.time * pixelsPerSecond,
-                transform: 'translateY(-50%)',
+                transform: 'translate(-50%, -50%)',
             }}
             onClick={(e) => {
                 e.stopPropagation();
