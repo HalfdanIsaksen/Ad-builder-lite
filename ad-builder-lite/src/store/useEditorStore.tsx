@@ -20,6 +20,8 @@ function createDefaultTimeline(): TimelineState {
 }
 
 const SAME_TIME = 0.01; // seconds; keyframes closer than this are the same keyframe
+// The canvas returns untouched values with rounding noise, which must not create keyframes
+const differs = (a: number, b: number) => Math.abs(a - b) > 0.001;
 
 // Add a keyframe, or replace the value of the one already at that time. Locked tracks stay as they are.
 function withKeyframe(track: AnimationTrack, property: AnimationProperty, time: number, value: Keyframe['value']): AnimationTrack {
@@ -44,7 +46,7 @@ function editElement(element: AnyEl, patch: Partial<AnyEl>, timeline: TimelineSt
 
     if (isAnimated('position') && (patch.x !== undefined || patch.y !== undefined)) {
         const { x = shown.x, y = shown.y } = patch;
-        if (x !== shown.x || y !== shown.y) track = withKeyframe(track, 'position', currentTime, { x, y });
+        if (differs(x, shown.x) || differs(y, shown.y)) track = withKeyframe(track, 'position', currentTime, { x, y });
         delete base.x;
         delete base.y;
     }
@@ -56,7 +58,7 @@ function editElement(element: AnyEl, patch: Partial<AnyEl>, timeline: TimelineSt
         if (edited === undefined) continue;
         const value = property === 'width' || property === 'height' ? edited / scale : edited;
         if (isAnimated(property)) {
-            if (edited !== shown[property]) track = withKeyframe(track, property, currentTime, value);
+            if (differs(edited, shown[property] ?? 0)) track = withKeyframe(track, property, currentTime, value);
             delete base[property];
         } else {
             base[property] = value;

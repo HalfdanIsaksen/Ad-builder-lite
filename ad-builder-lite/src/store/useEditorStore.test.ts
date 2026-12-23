@@ -75,7 +75,7 @@ describe('keyframe editing', () => {
     const id = addRect();
     store().addKeyframe(id, 'rotation', 0, 30);
     store().setTimelineTime(2);
-    store().updateElement(id, { x: 5, y: 5, rotation: 30 });
+    store().updateElement(id, { x: 5, y: 5, rotation: 30 - 1e-9 });
     expect(keyframes()).toHaveLength(1);
     expect(store().elements[0]).toMatchObject({ x: 5, rotation: 0 });
   });
