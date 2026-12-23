@@ -26,6 +26,7 @@ const Timeline: React.FC = () => {
         playTimeline,
         pauseTimeline,
         setTimelineTime,
+        advanceTimeline,
         setTimelineDuration,
         setPlaybackSpeed,
         toggleLoop,
@@ -91,31 +92,16 @@ const Timeline: React.FC = () => {
     useEffect(() => {
         if (!timeline.isPlaying) return;
 
-        const interval = setInterval(() => {
-            const newTime = timeline.currentTime + (1 / 30) * timeline.playbackSpeed; // 30fps updates
+        let last = performance.now();
+        let frame = requestAnimationFrame(function tick(now) {
+            // The first frame can be stamped slightly before `last`
+            advanceTimeline(Math.max(0, now - last) / 1000);
+            last = now;
+            frame = requestAnimationFrame(tick);
+        });
 
-            if (newTime >= timeline.duration) {
-                if (timeline.loop) {
-                    setTimelineTime(0);
-                } else {
-                    setTimelineTime(timeline.duration);
-                    pauseTimeline();
-                }
-            } else {
-                setTimelineTime(newTime);
-            }
-        }, 1000 / 30);
-
-        return () => clearInterval(interval);
-    }, [
-        timeline.isPlaying,
-        timeline.currentTime,
-        timeline.duration,
-        timeline.loop,
-        timeline.playbackSpeed,
-        setTimelineTime,
-        pauseTimeline,
-    ]);
+        return () => cancelAnimationFrame(frame);
+    }, [timeline.isPlaying, advanceTimeline]);
 
     const handleTimelineClick = (e: React.MouseEvent) => {
         if (!timelineRef.current) return;

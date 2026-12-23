@@ -56,7 +56,8 @@ export default function CanvasStage() {
     if (!tr) return;
     tr.nodes(selectedNode ? [selectedNode] : []);
     tr.getLayer()?.batchDraw();
-  }, [selectedNode, selectedId, elements]);
+    // The Transformer is unmounted while playing or using another tool, so reattach it afterwards
+  }, [selectedNode, selectedId, elements, timeline.isPlaying, currentTool]);
 
   const selectedEl = useMemo(
     () => elements.find((e) => e.id === selectedId),

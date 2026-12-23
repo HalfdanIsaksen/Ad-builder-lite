@@ -58,6 +58,7 @@ type Actions = {
     playTimeline: () => void;
     pauseTimeline: () => void;
     setTimelineTime: (time: number) => void;
+    advanceTimeline: (seconds: number) => void;
     setTimelineDuration: (duration: number) => void;
     setPlaybackSpeed: (speed: number) => void;
     toggleLoop: () => void;
@@ -400,6 +401,15 @@ export const useEditorStore = create<State & Actions>()(
             setTimelineTime: (time) => set((s) => ({
                 timeline: { ...s.timeline, currentTime: Math.max(0, Math.min(time, s.timeline.duration)) }
             })),
+
+            // Move the playhead by elapsed real time while playing
+            advanceTimeline: (seconds) => set((s) => {
+                const { currentTime, duration, playbackSpeed, loop } = s.timeline;
+                const time = currentTime + seconds * playbackSpeed;
+                if (time < duration) return { timeline: { ...s.timeline, currentTime: time } };
+                if (loop) return { timeline: { ...s.timeline, currentTime: time % duration } };
+                return { timeline: { ...s.timeline, currentTime: duration, isPlaying: false } };
+            }),
 
             setTimelineDuration: (duration) => set((s) => ({
                 timeline: { ...s.timeline, duration: Math.max(1, duration) }
