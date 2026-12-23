@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist, type PersistStorage } from 'zustand/middleware';
+import { shallow } from 'zustand/shallow';
 import type { AnyEl, CanvasPreset, ElementType, TimelineState, Keyframe, AnimationProperty, Tool, LayerGroup, LayerGroupId } from '../Types';
 import type { ImportedTemplateData } from '../utils/exporters';
 import { fileToDataURL } from '../utils/files';
@@ -78,6 +79,26 @@ type Actions = {
     deleteGroup: (id: LayerGroupId, options?: { ungroupElements?: boolean }) => void;
     reorderLayer: (args: { id: string; kind: 'group' | 'element'; newOrder: number }) => void;
 };
+
+// The playhead is session state: never saved, and reset for projects saved with it
+const atRest = (timeline: TimelineState): TimelineState => ({ ...timeline, currentTime: 0, isPlaying: false });
+
+// Skips the write when nothing saved has changed, so playback does not serialize the project every frame
+function createProjectStorage(): PersistStorage<State> | undefined {
+    const storage = createJSONStorage<State>(() => localStorage);
+    if (!storage) return undefined;
+
+    let saved: State | undefined;
+    return {
+        ...storage,
+        setItem: (name, value) => {
+            const next = value.state;
+            if (saved && shallow(saved.timeline, next.timeline) && shallow({ ...saved, timeline: null }, { ...next, timeline: null })) return;
+            storage.setItem(name, value);
+            saved = next;
+        },
+    };
+}
 
 export const useEditorStore = create<State & Actions>()(
     persist(
@@ -523,6 +544,16 @@ export const useEditorStore = create<State & Actions>()(
                 }
             })),
         }),
-        { name: 'adbuilder-lite' }
+        {
+            name: 'adbuilder-lite',
+            storage: createProjectStorage(),
+            partialize: ({ elements, selectedId, preset, timeline, currentTool, layerGroups, zoom }): State => ({
+                elements, selectedId, preset, timeline: atRest(timeline), currentTool, layerGroups, zoom,
+            }),
+            merge: (persisted, current) => {
+                const state = { ...current, ...(persisted as Partial<State> | undefined) };
+                return { ...state, timeline: atRest(state.timeline) };
+            },
+        }
     )
 );
