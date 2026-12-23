@@ -57,8 +57,7 @@ export function createKonvaAnimations(
     if (property === 'position') {
       // Set initial position based on current time
       const initialPosition = getAnimatedPosition(elementId, currentTime, tracks);
-      node.setAttr('x', initialPosition.x);
-      node.setAttr('y', initialPosition.y);
+      if (initialPosition) node.setAttrs(initialPosition);
       node.getLayer()?.batchDraw();
 
       // Create sequential tweens for future position keyframes
@@ -163,59 +162,41 @@ export function stopAllAnimations(): void {
   activeAnimations.clear();
 }
 
+type NumericKeyframe = Keyframe & { value: number };
+
+// Value at a given time; holds the first and last keyframe outside their range
+function interpolate(keyframes: NumericKeyframe[], time: number): number {
+  const sorted = [...keyframes].sort((a, b) => a.time - b.time);
+  const nextIndex = sorted.findIndex(kf => kf.time > time);
+  if (nextIndex === 0) return sorted[0].value;
+  if (nextIndex === -1) return sorted[sorted.length - 1].value;
+
+  const prev = sorted[nextIndex - 1];
+  const next = sorted[nextIndex];
+  const progress = (time - prev.time) / (next.time - prev.time);
+  const eased = getKonvaEasing(next.easing || 'ease-out')(progress, 0, 1, 1);
+  return prev.value + (next.value - prev.value) * eased;
+}
+
+// Returns null when the element has no position keyframes
 export function getAnimatedPosition(
   elementId: string,
   currentTime: number,
   tracks: AnimationTrack[]
-): { x: number; y: number } {
-  const track = tracks.find(t => t.elementId === elementId);
-  if (!track) return { x: 0, y: 0 };
+): { x: number; y: number } | null {
+  const keyframes = tracks
+    .find(t => t.elementId === elementId)
+    ?.keyframes.filter(kf => kf.property === 'position' && typeof kf.value === 'object') ?? [];
+  if (keyframes.length === 0) return null;
 
-  const keyframes = track.keyframes.filter(kf => kf.property === 'position').sort((a, b) => a.time - b.time);
-  if (keyframes.length === 0) return { x: 0, y: 0 };
-
-  // If current time is before first keyframe
-  if (currentTime <= keyframes[0].time) {
-    const value = keyframes[0].value;
-    return typeof value === 'object' && 'x' in value ? value : { x: 0, y: 0 };
-  }
-
-  // If current time is after last keyframe
-  if (currentTime >= keyframes[keyframes.length - 1].time) {
-    const value = keyframes[keyframes.length - 1].value;
-    return typeof value === 'object' && 'x' in value ? value : { x: 0, y: 0 };
-  }
-
-  // Find the two keyframes to interpolate between
-  for (let i = 0; i < keyframes.length - 1; i++) {
-    if (currentTime >= keyframes[i].time && currentTime <= keyframes[i + 1].time) {
-      const prevKeyframe = keyframes[i];
-      const nextKeyframe = keyframes[i + 1];
-      
-      const prevPos = typeof prevKeyframe.value === 'object' && 'x' in prevKeyframe.value 
-        ? prevKeyframe.value 
-        : { x: 0, y: 0 };
-      const nextPos = typeof nextKeyframe.value === 'object' && 'x' in nextKeyframe.value 
-        ? nextKeyframe.value 
-        : { x: 0, y: 0 };
-      
-      const duration = nextKeyframe.time - prevKeyframe.time;
-      const progress = duration > 0 ? (currentTime - prevKeyframe.time) / duration : 0;
-      
-      const easing = getKonvaEasing(nextKeyframe.easing || 'ease-out');
-      const easedProgress = easing(progress, 0, 1, 1);
-      
-      return {
-        x: prevPos.x + (nextPos.x - prevPos.x) * easedProgress,
-        y: prevPos.y + (nextPos.y - prevPos.y) * easedProgress
-      };
-    }
-  }
-
-  return { x: 0, y: 0 };
+  const axis = (key: 'x' | 'y') => interpolate(
+    keyframes.map(kf => ({ ...kf, value: (kf.value as { x: number; y: number })[key] })),
+    currentTime
+  );
+  return { x: axis('x'), y: axis('y') };
 }
 
-// Get the animated value for a single property at a specific time (for timeline scrubbing)
+// Get the animated value for a single numeric property at a specific time
 export function getAnimatedValue(
   baseValue: number,
   property: string,
@@ -223,63 +204,10 @@ export function getAnimatedValue(
   currentTime: number,
   tracks: AnimationTrack[]
 ): number {
-  const track = tracks.find(t => t.elementId === elementId);
-  if (!track) return baseValue;
-
-  const keyframes = track.keyframes.filter(kf => kf.property === property).sort((a, b) => a.time - b.time);
-  if (keyframes.length === 0) return baseValue;
-
-  // If current time is before first keyframe, return first keyframe value
-  if (currentTime <= keyframes[0].time) {
-    const value = keyframes[0].value;
-    // Handle position property specially - we shouldn't be calling this for position
-    if (typeof value === 'object' && 'x' in value) {
-      console.warn(`getAnimatedValue called with position property - use getAnimatedPosition instead`);
-      return baseValue;
-    }
-    return typeof value === 'number' ? value : baseValue;
-  }
-
-  // If current time is after last keyframe, return last value
-  if (currentTime >= keyframes[keyframes.length - 1].time) {
-    const value = keyframes[keyframes.length - 1].value;
-    if (typeof value === 'object' && 'x' in value) {
-      console.warn(`getAnimatedValue called with position property - use getAnimatedPosition instead`);
-      return baseValue;
-    }
-    return typeof value === 'number' ? value : baseValue;
-  }
-
-  // Find the two keyframes to interpolate between
-  let prevKeyframe: Keyframe | null = null;
-  let nextKeyframe: Keyframe | null = null;
-
-  for (let i = 0; i < keyframes.length - 1; i++) {
-    if (currentTime >= keyframes[i].time && currentTime <= keyframes[i + 1].time) {
-      prevKeyframe = keyframes[i];
-      nextKeyframe = keyframes[i + 1];
-      break;
-    }
-  }
-
-  if (!prevKeyframe || !nextKeyframe) {
-    return baseValue;
-  }
-
-  // Ensure we're working with numbers, not position objects
-  const prevValue = typeof prevKeyframe.value === 'number' ? prevKeyframe.value : baseValue;
-  const nextValue = typeof nextKeyframe.value === 'number' ? nextKeyframe.value : baseValue;
-
-  // Calculate interpolation progress (0-1)
-  const duration = nextKeyframe.time - prevKeyframe.time;
-  const progress = duration > 0 ? (currentTime - prevKeyframe.time) / duration : 0;
-
-  // Apply easing using Konva's easing function
-  const easing = getKonvaEasing(nextKeyframe.easing || 'ease-out');
-  const easedProgress = easing(progress, 0, 1, 1);
-
-  // Interpolate between values
-  return prevValue + (nextValue - prevValue) * easedProgress;
+  const keyframes = tracks
+    .find(t => t.elementId === elementId)
+    ?.keyframes.filter((kf): kf is NumericKeyframe => kf.property === property && typeof kf.value === 'number') ?? [];
+  return keyframes.length > 0 ? interpolate(keyframes, currentTime) : baseValue;
 }
 
 // Apply all animations to an element (for timeline scrubbing)
@@ -290,16 +218,8 @@ export function getAnimatedElement(
 ): AnyEl {
   const animatedElement = { ...element };
 
-  // Handle position separately using the dedicated function
   const position = getAnimatedPosition(element.id, currentTime, tracks);
-  if (position.x !== 0 || position.y !== 0) {
-    animatedElement.x = position.x;
-    animatedElement.y = position.y;
-  } else {
-    // If no position animation, keep original values
-    animatedElement.x = element.x;
-    animatedElement.y = element.y;
-  }
+  if (position) Object.assign(animatedElement, position);
 
   // Handle other properties with proper fallbacks
   const animatedWidth = getAnimatedValue(element.width, 'width', element.id, currentTime, tracks);
@@ -311,7 +231,7 @@ export function getAnimatedElement(
   const animatedRotation = getAnimatedValue(element.rotation || 0, 'rotation', element.id, currentTime, tracks);
   animatedElement.rotation = animatedRotation;
 
-  const animatedOpacity = getAnimatedValue(element.opacity || 1, 'opacity', element.id, currentTime, tracks);
+  const animatedOpacity = getAnimatedValue(element.opacity ?? 1, 'opacity', element.id, currentTime, tracks);
   animatedElement.opacity = animatedOpacity;
 
   // Scale is applied as a multiplier to width/height

@@ -72,7 +72,7 @@ export default function Draggable({
       node.width(animatedEl.width);
       node.height(animatedEl.height);
       node.rotation(animatedEl.rotation || 0);
-      node.opacity(animatedEl.opacity || 1);
+      node.opacity(animatedEl.opacity ?? 1);
 
       // Handle scale
       const scale = getAnimatedValue(1, 'scale', el.id, timeline.currentTime, timeline.tracks);

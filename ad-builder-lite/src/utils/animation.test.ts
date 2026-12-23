@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { getAnimatedPosition, getAnimatedValue } from './animation';
-import type { AnimationProperty, AnimationTrack, EasingType, Keyframe } from '../Types';
+import { getAnimatedElement, getAnimatedPosition, getAnimatedValue } from './animation';
+import type { AnyEl, AnimationProperty, AnimationTrack, EasingType, Keyframe } from '../Types';
 
 function track(property: AnimationProperty, points: [number, Keyframe['value']][], easing: EasingType = 'linear'): AnimationTrack {
   return {
@@ -40,5 +40,22 @@ describe('getAnimatedPosition', () => {
   it('interpolates both axes', () => {
     const tracks = [track('position', [[0, { x: 0, y: 10 }], [2, { x: 100, y: 30 }]])];
     expect(getAnimatedPosition('a', 1, tracks)).toEqual({ x: 50, y: 20 });
+  });
+});
+
+describe('getAnimatedElement', () => {
+  const rect: AnyEl = { id: 'a', type: 'rect', x: 40, y: 40, width: 100, height: 50 };
+
+  it('keeps an opacity of 0', () => {
+    expect(getAnimatedElement({ ...rect, opacity: 0 }, 0, []).opacity).toBe(0);
+  });
+
+  it('moves to a keyframe at the origin', () => {
+    const tracks = [track('position', [[0, { x: 0, y: 0 }]])];
+    expect(getAnimatedElement(rect, 0, tracks)).toMatchObject({ x: 0, y: 0 });
+  });
+
+  it('keeps the base position without position keyframes', () => {
+    expect(getAnimatedElement(rect, 0, [track('width', [[0, 10]])])).toMatchObject({ x: 40, y: 40, width: 10 });
   });
 });
