@@ -43,13 +43,6 @@ const Timeline: React.FC = () => {
         renameGroup,
     } = useEditorStore();
 
-    console.log('Timeline component rendered with:', {
-        elementsCount: elements.length,
-        tracksCount: timeline.tracks.length,
-        currentTime: timeline.currentTime,
-        addKeyframe: typeof addKeyframe,
-    });
-
     const timelineRef = useRef<HTMLDivElement>(null);
     const [dragState, setDragState] = useState<{ isDragging: boolean; startX: number; startTime: number }>({
         isDragging: false,
