@@ -63,10 +63,11 @@ export default function CanvasStage() {
     // The Transformer is unmounted while canTransform is false, so reattach it afterwards
   }, [selectedNode, selectedId, elements, canTransform]);
 
-  const selectedEl = useMemo(
-    () => elements.find((e) => e.id === selectedId),
-    [elements, selectedId]
-  );
+  // As shown at the playhead, so resizing keeps the proportions on screen
+  const selectedEl = useMemo(() => {
+    const base = elements.find((e) => e.id === selectedId);
+    return base && getAnimatedElement(base, timeline.currentTime, timeline.tracks);
+  }, [elements, selectedId, timeline.currentTime, timeline.tracks]);
 
   const boundBoxFunc = useMemo(() => {
     const MIN = 10;
