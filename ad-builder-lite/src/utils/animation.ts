@@ -2,7 +2,7 @@ import Konva from 'konva';
 import type { AnimationTrack, Keyframe, AnyEl, EasingType } from '../Types';
 
 // Map our easing types to Konva's easing functions
-function getKonvaEasing(easing: EasingType): (t: number, b: number, c: number, d: number) => number {
+export function getKonvaEasing(easing: EasingType): (t: number, b: number, c: number, d: number) => number {
   switch (easing) {
     case 'linear': return Konva.Easings.Linear;
     case 'ease': return Konva.Easings.EaseInOut;
