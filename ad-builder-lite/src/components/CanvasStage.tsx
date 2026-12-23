@@ -32,6 +32,10 @@ export default function CanvasStage() {
   const sx = size.w / DESIGN.w;
   const sy = size.h / DESIGN.h;
 
+  const selectedTrack = timeline.tracks.find((t) => t.elementId === selectedId);
+  const canTransform = !!selectedId && currentTool === 'select' && !timeline.isPlaying
+    && selectedTrack?.visible !== false && !selectedTrack?.locked;
+
   const transformerRef = useRef<any>(null);
   const [selectedNode, setSelectedNode] = useState<any | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -56,12 +60,14 @@ export default function CanvasStage() {
     if (!tr) return;
     tr.nodes(selectedNode ? [selectedNode] : []);
     tr.getLayer()?.batchDraw();
-  }, [selectedNode, selectedId, elements]);
+    // The Transformer is unmounted while canTransform is false, so reattach it afterwards
+  }, [selectedNode, selectedId, elements, canTransform]);
 
-  const selectedEl = useMemo(
-    () => elements.find((e) => e.id === selectedId),
-    [elements, selectedId]
-  );
+  // As shown at the playhead, so resizing keeps the proportions on screen
+  const selectedEl = useMemo(() => {
+    const base = elements.find((e) => e.id === selectedId);
+    return base && getAnimatedElement(base, timeline.currentTime, timeline.tracks);
+  }, [elements, selectedId, timeline.currentTime, timeline.tracks]);
 
   const boundBoxFunc = useMemo(() => {
     const MIN = 10;
@@ -314,10 +320,10 @@ export default function CanvasStage() {
 
               {/* Render elements */}
               {elements.map((element) => {
-                // Apply animation if timeline is playing or scrubbing
-                const animatedElement = timeline.isPlaying 
-                  ? element // Let Konva handle animations during playback
-                  : getAnimatedElement(element, timeline.currentTime, timeline.tracks);
+                const track = timeline.tracks.find((t) => t.elementId === element.id);
+                if (track?.visible === false) return null;
+
+                const animatedElement = getAnimatedElement(element, timeline.currentTime, timeline.tracks);
 
                 return (
                   <Draggable
@@ -329,6 +335,7 @@ export default function CanvasStage() {
                       }
                     }}
                     disabled={currentTool !== 'select'}
+                    locked={track?.locked}
                   />
                 );
               })}
@@ -371,7 +378,7 @@ export default function CanvasStage() {
             </Group>
 
             {/* Transformer for selected element - outside the scaled group */}
-            {selectedId && currentTool === 'select' && !timeline.isPlaying && (
+            {canTransform && (
               <Transformer
                 ref={transformerRef}
                 enabledAnchors={[

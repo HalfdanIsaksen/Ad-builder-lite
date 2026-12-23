@@ -1,9 +1,72 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
-import type { AnyEl, CanvasPreset, ElementType, TimelineState, Keyframe, AnimationProperty, Tool, LayerGroup, LayerGroupId } from '../Types';
+import { createJSONStorage, persist, type PersistStorage } from 'zustand/middleware';
+import { shallow } from 'zustand/shallow';
+import type { AnyEl, CanvasPreset, ElementType, TimelineState, Keyframe, AnimationProperty, AnimationTrack, Tool, LayerGroup, LayerGroupId } from '../Types';
+import type { ImportedTemplateData } from '../utils/exporters';
+import { getAnimatedElement, getAnimatedValue } from '../utils/animation';
 import { fileToDataURL } from '../utils/files';
 
 function uid() { return Math.random().toString(36).slice(2, 9); }
+
+function createDefaultTimeline(): TimelineState {
+    return {
+        currentTime: 0,
+        duration: 10,
+        isPlaying: false,
+        playbackSpeed: 1.0,
+        loop: false,
+        tracks: []
+    };
+}
+
+const SAME_TIME = 0.01; // seconds; keyframes closer than this are the same keyframe
+// The canvas returns untouched values with rounding noise, which must not create keyframes
+const differs = (a: number, b: number) => Math.abs(a - b) > 0.001;
+
+// Add a keyframe, or replace the value of the one already at that time. Locked tracks stay as they are.
+function withKeyframe(track: AnimationTrack, property: AnimationProperty, time: number, value: Keyframe['value']): AnimationTrack {
+    if (track.locked) return track;
+    const existing = track.keyframes.find(kf => kf.property === property && Math.abs(kf.time - time) < SAME_TIME);
+    const keyframes = existing
+        ? track.keyframes.map(kf => kf === existing ? { ...kf, value } : kf)
+        : [...track.keyframes, { id: uid(), time, elementId: track.elementId, property, value, easing: 'ease-out' as const }]
+            .sort((a, b) => a.time - b.time);
+    return { ...track, keyframes };
+}
+
+// Apply an edit made at the playhead: animated properties become keyframes, the rest changes the element
+function editElement(element: AnyEl, patch: Partial<AnyEl>, timeline: TimelineState): { element: AnyEl; track?: AnimationTrack } {
+    const { currentTime, tracks } = timeline;
+    const base = { ...patch };
+    let track = tracks.find(t => t.elementId === element.id);
+    if (!track) return { element: { ...element, ...base } as AnyEl };
+
+    const shown = getAnimatedElement(element, currentTime, tracks);
+    const isAnimated = (property: AnimationProperty) => track!.keyframes.some(kf => kf.property === property);
+
+    if (isAnimated('position') && (patch.x !== undefined || patch.y !== undefined)) {
+        const { x = shown.x, y = shown.y } = patch;
+        if (differs(x, shown.x) || differs(y, shown.y)) track = withKeyframe(track, 'position', currentTime, { x, y });
+        delete base.x;
+        delete base.y;
+    }
+
+    // The edited size is the size on screen, which includes scale
+    const scale = getAnimatedValue(1, 'scale', element.id, currentTime, tracks) || 1;
+    for (const property of ['width', 'height', 'rotation', 'opacity'] as const) {
+        const edited = patch[property];
+        if (edited === undefined) continue;
+        const value = property === 'width' || property === 'height' ? edited / scale : edited;
+        if (isAnimated(property)) {
+            if (differs(edited, shown[property] ?? 0)) track = withKeyframe(track, property, currentTime, value);
+            delete base[property];
+        } else {
+            base[property] = value;
+        }
+    }
+
+    return { element: { ...element, ...base } as AnyEl, track };
+}
 
 type State = {
     elements: AnyEl[];
@@ -29,7 +92,12 @@ type Actions = {
     removeElement: (id: string) => void;
     select: (id: string | null) => void;
     clear: () => void;
-    importJSON: (data: AnyEl[]) => void;
+    importJSON: (data: AnyEl[] | ImportedTemplateData) => void;
+    exportAnimationData: () => {
+        elements: AnyEl[];
+        timeline: TimelineState;
+        preset: CanvasPreset;
+    };
 
     //Tool actions
     setTool: (tool: Tool) => void;
@@ -41,6 +109,7 @@ type Actions = {
     playTimeline: () => void;
     pauseTimeline: () => void;
     setTimelineTime: (time: number) => void;
+    advanceTimeline: (seconds: number) => void;
     setTimelineDuration: (duration: number) => void;
     setPlaybackSpeed: (speed: number) => void;
     toggleLoop: () => void;
@@ -61,20 +130,33 @@ type Actions = {
     reorderLayer: (args: { id: string; kind: 'group' | 'element'; newOrder: number }) => void;
 };
 
+// The playhead is session state: never saved, and reset for projects saved with it
+const atRest = (timeline: TimelineState): TimelineState => ({ ...timeline, currentTime: 0, isPlaying: false });
+
+// Skips the write when nothing saved has changed, so playback does not serialize the project every frame
+function createProjectStorage(): PersistStorage<State> | undefined {
+    const storage = createJSONStorage<State>(() => localStorage);
+    if (!storage) return undefined;
+
+    let saved: State | undefined;
+    return {
+        ...storage,
+        setItem: (name, value) => {
+            const next = value.state;
+            if (saved && shallow(saved.timeline, next.timeline) && shallow({ ...saved, timeline: null }, { ...next, timeline: null })) return;
+            storage.setItem(name, value);
+            saved = next;
+        },
+    };
+}
+
 export const useEditorStore = create<State & Actions>()(
     persist(
         (set, get) => ({
             elements: [],
             selectedId: null,
             preset: 'desktop',
-            timeline: {
-                currentTime: 0,
-                duration: 10, // 10 seconds default
-                isPlaying: false,
-                playbackSpeed: 1.0,
-                loop: false,
-                tracks: []
-            },
+            timeline: createDefaultTimeline(),
             currentTool: 'select' as Tool,
             layerGroups: [],
 
@@ -264,28 +346,51 @@ export const useEditorStore = create<State & Actions>()(
                 }));
             },
 
-            updateElement: (id, patch) => set((s) => ({
-                elements: s.elements.map((e) => (e.id === id ? { ...e, ...(patch as any) } : e)),
-            })),
+            updateElement: (id, patch) => set((s) => {
+                const current = s.elements.find((e) => e.id === id);
+                if (!current) return s;
+                const { element, track } = editElement(current, patch, s.timeline);
+                return {
+                    elements: s.elements.map((e) => (e.id === id ? element : e)),
+                    ...(track && {
+                        timeline: { ...s.timeline, tracks: s.timeline.tracks.map((t) => (t.id === track.id ? track : t)) },
+                    }),
+                };
+            }),
 
-            removeElement: (id) => set((s) => ({ elements: s.elements.filter((e) => e.id !== id), selectedId: s.selectedId === id ? null : s.selectedId })),
+            removeElement: (id) => set((s) => ({
+                elements: s.elements.filter((e) => e.id !== id),
+                selectedId: s.selectedId === id ? null : s.selectedId,
+                timeline: { ...s.timeline, tracks: s.timeline.tracks.filter((t) => t.elementId !== id) },
+            })),
 
             select: (id) => set({ selectedId: id }),
 
             clear: () => set({
                 elements: [],
                 selectedId: null,
-                timeline: {
-                    currentTime: 0,
-                    duration: 10,
-                    isPlaying: false,
-                    playbackSpeed: 1.0,
-                    loop: false,
-                    tracks: []
-                }
+                timeline: createDefaultTimeline(),
+                layerGroups: []
             }),
 
-            importJSON: (data) => set({ elements: data, selectedId: null }),
+            importJSON: (data) => set((state) => {
+                if (Array.isArray(data)) {
+                    return {
+                        elements: data,
+                        selectedId: null,
+                        timeline: createDefaultTimeline(),
+                        layerGroups: []
+                    };
+                }
+
+                return {
+                    elements: data.elements,
+                    selectedId: null,
+                    preset: data.preset ?? state.preset,
+                    timeline: atRest({ ...createDefaultTimeline(), ...data.timeline }),
+                    layerGroups: []
+                };
+            }),
 
             exportAnimationData: () => {
                 const state = get();
@@ -380,9 +485,19 @@ export const useEditorStore = create<State & Actions>()(
                 timeline: { ...s.timeline, currentTime: Math.max(0, Math.min(time, s.timeline.duration)) }
             })),
 
-            setTimelineDuration: (duration) => set((s) => ({
-                timeline: { ...s.timeline, duration: Math.max(1, duration) }
-            })),
+            // Move the playhead by elapsed real time while playing
+            advanceTimeline: (seconds) => set((s) => {
+                const { currentTime, duration, playbackSpeed, loop } = s.timeline;
+                const time = currentTime + seconds * playbackSpeed;
+                if (time < duration) return { timeline: { ...s.timeline, currentTime: time } };
+                if (loop) return { timeline: { ...s.timeline, currentTime: time % duration } };
+                return { timeline: { ...s.timeline, currentTime: duration, isPlaying: false } };
+            }),
+
+            setTimelineDuration: (value) => set((s) => {
+                const duration = Math.max(1, value || 1);
+                return { timeline: { ...s.timeline, duration, currentTime: Math.min(s.timeline.currentTime, duration) } };
+            }),
 
             setPlaybackSpeed: (speed) => set((s) => ({
                 timeline: { ...s.timeline, playbackSpeed: speed }
@@ -392,57 +507,42 @@ export const useEditorStore = create<State & Actions>()(
                 timeline: { ...s.timeline, loop: !s.timeline.loop }
             })),
 
-            addKeyframe: (elementId, property, time, value: number | { x: number; y: number }) => set((s) => {
-                const trackIndex = s.timeline.tracks.findIndex(t => t.elementId === elementId);
-                const tracks = [...s.timeline.tracks];
-
-                const keyframe: Keyframe = {
-                    id: uid(),
-                    time,
-                    elementId,
-                    property,
-                    value,
-                    easing: 'ease-out'
+            addKeyframe: (elementId, property, time, value) => set((s) => {
+                const existing = s.timeline.tracks.find(t => t.elementId === elementId);
+                const track = withKeyframe(
+                    existing ?? { id: uid(), elementId, keyframes: [], visible: true, locked: false, expanded: true },
+                    property, time, value
+                );
+                return {
+                    timeline: {
+                        ...s.timeline,
+                        tracks: existing
+                            ? s.timeline.tracks.map(t => t === existing ? track : t)
+                            : [...s.timeline.tracks, track],
+                    },
                 };
-
-                if (trackIndex >= 0) {
-                    tracks[trackIndex] = {
-                        ...tracks[trackIndex],
-                        keyframes: [...tracks[trackIndex].keyframes, keyframe].sort((a, b) => a.time - b.time)
-                    };
-                } else {
-                    tracks.push({
-                        id: uid(),
-                        elementId,
-                        keyframes: [keyframe],
-                        visible: true,
-                        locked: false,
-                        expanded: true
-                    });
-                }
-
-                return { timeline: { ...s.timeline, tracks } };
             }),
 
             updateKeyframe: (keyframeId, updates) => set((s) => ({
                 timeline: {
                     ...s.timeline,
-                    tracks: s.timeline.tracks.map(track => ({
+                    tracks: s.timeline.tracks.map(track => track.locked ? track : {
                         ...track,
                         keyframes: track.keyframes.map(kf =>
                             kf.id === keyframeId ? { ...kf, ...updates } : kf
                         )
-                    }))
+                    })
                 }
             })),
 
             removeKeyframe: (keyframeId) => set((s) => ({
                 timeline: {
                     ...s.timeline,
-                    tracks: s.timeline.tracks.map(track => ({
-                        ...track,
-                        keyframes: track.keyframes.filter(kf => kf.id !== keyframeId)
-                    })).filter(track => track.keyframes.length > 0)
+                    tracks: s.timeline.tracks.flatMap(track => {
+                        if (track.locked || !track.keyframes.some(kf => kf.id === keyframeId)) return [track];
+                        const keyframes = track.keyframes.filter(kf => kf.id !== keyframeId);
+                        return keyframes.length > 0 ? [{ ...track, keyframes }] : [];
+                    })
                 }
             })),
 
@@ -492,6 +592,16 @@ export const useEditorStore = create<State & Actions>()(
                 }
             })),
         }),
-        { name: 'adbuilder-lite' }
+        {
+            name: 'adbuilder-lite',
+            storage: createProjectStorage(),
+            partialize: ({ elements, selectedId, preset, timeline, currentTool, layerGroups, zoom }): State => ({
+                elements, selectedId, preset, timeline: atRest(timeline), currentTool, layerGroups, zoom,
+            }),
+            merge: (persisted, current) => {
+                const state = { ...current, ...(persisted as Partial<State> | undefined) };
+                return { ...state, timeline: atRest(state.timeline) };
+            },
+        }
     )
 );

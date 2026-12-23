@@ -1,7 +1,7 @@
 import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { useEditorStore } from '../store/useEditorStore';
 import type { AnimationProperty, AnimationTrack, Keyframe, AnyEl, } from '../Types';
-import { stopAllAnimations } from '../utils/animation';
+import { getAnimatedPosition, getAnimatedValue } from '../utils/animation';
 import {
     ChevronDown,
     ChevronRight,
@@ -27,6 +27,7 @@ const Timeline: React.FC = () => {
         playTimeline,
         pauseTimeline,
         setTimelineTime,
+        advanceTimeline,
         setTimelineDuration,
         setPlaybackSpeed,
         toggleLoop,
@@ -42,13 +43,6 @@ const Timeline: React.FC = () => {
         deleteGroup,
         renameGroup,
     } = useEditorStore();
-
-    console.log('Timeline component rendered with:', {
-        elementsCount: elements.length,
-        tracksCount: timeline.tracks.length,
-        currentTime: timeline.currentTime,
-        addKeyframe: typeof addKeyframe,
-    });
 
     const timelineRef = useRef<HTMLDivElement>(null);
     const [dragState, setDragState] = useState<{ isDragging: boolean; startX: number; startTime: number }>({
@@ -97,39 +91,18 @@ const Timeline: React.FC = () => {
     // --- PLAYBACK / SCRUBBER LOGIC ---
 
     useEffect(() => {
-        if (!timeline.isPlaying) {
-            stopAllAnimations();
-        }
-    }, [timeline.isPlaying]);
-
-    useEffect(() => {
         if (!timeline.isPlaying) return;
 
-        const interval = setInterval(() => {
-            const newTime = timeline.currentTime + (1 / 30) * timeline.playbackSpeed; // 30fps updates
+        let last = performance.now();
+        let frame = requestAnimationFrame(function tick(now) {
+            // The first frame can be stamped slightly before `last`
+            advanceTimeline(Math.max(0, now - last) / 1000);
+            last = now;
+            frame = requestAnimationFrame(tick);
+        });
 
-            if (newTime >= timeline.duration) {
-                if (timeline.loop) {
-                    setTimelineTime(0);
-                } else {
-                    setTimelineTime(timeline.duration);
-                    pauseTimeline();
-                }
-            } else {
-                setTimelineTime(newTime);
-            }
-        }, 1000 / 30);
-
-        return () => clearInterval(interval);
-    }, [
-        timeline.isPlaying,
-        timeline.currentTime,
-        timeline.duration,
-        timeline.loop,
-        timeline.playbackSpeed,
-        setTimelineTime,
-        pauseTimeline,
-    ]);
+        return () => cancelAnimationFrame(frame);
+    }, [timeline.isPlaying, advanceTimeline]);
 
     const handleTimelineClick = (e: React.MouseEvent) => {
         if (!timelineRef.current) return;
@@ -188,29 +161,11 @@ const Timeline: React.FC = () => {
         const element = elements.find((el) => el.id === elementId);
         if (!element) return;
 
-        let currentValue: number | { x: number; y: number };
-        switch (property) {
-            case 'position':
-                currentValue = { x: Number(element.x) || 0, y: Number(element.y) || 0 };
-                break;
-            case 'width':
-                currentValue = element.width;
-                break;
-            case 'height':
-                currentValue = element.height;
-                break;
-            case 'rotation':
-                currentValue = (element as any).rotation || 0;
-                break;
-            case 'opacity':
-                currentValue = (element as any).opacity ?? 1;
-                break;
-            case 'scale':
-                currentValue = 1;
-                break;
-            default:
-                currentValue = 0;
-        }
+        // Capture what is on the canvas now, not the element's base value
+        const base = { rotation: 0, opacity: 1, scale: 1, ...element };
+        const currentValue = property === 'position'
+            ? getAnimatedPosition(elementId, timeline.currentTime, timeline.tracks) ?? { x: element.x, y: element.y }
+            : getAnimatedValue(base[property], property, elementId, timeline.currentTime, timeline.tracks);
 
         addKeyframe(elementId, property, timeline.currentTime, currentValue);
     };
@@ -221,7 +176,7 @@ const Timeline: React.FC = () => {
 
         for (let i = 0; i <= timeline.duration; i += step) {
             ticks.push(
-                <div key={i} className="absolute flex flex-col items-center" style={{ left: i * pixelsPerSecond }}>
+                <div key={i} className="absolute flex flex-col items-start" style={{ left: i * pixelsPerSecond }}>
                     <div className="w-px h-3 bg-gray-400" />
                     <span className="text-xs text-gray-500 mt-1">{formatTime(i)}</span>
                 </div>
@@ -240,18 +195,23 @@ const Timeline: React.FC = () => {
 
         return (
             <div key={track.id} className="border-b border-gray-200">
-                {/* Track Header */}
-                <div className="flex items-center h-10 bg-gray-50 px-2 border-r border-gray-200">
+                {/* Track Header; its clicks must not reach the timeline, which would move the playhead */}
+                <div
+                    className="flex items-center h-10 bg-gray-50 px-2 border-r border-gray-200"
+                    onClick={(e) => e.stopPropagation()}
+                >
                     <Button
                         size="icon"
                         variant="ghost"
                         onClick={() => toggleTrackVisibility(track.id)}
+                        title={track.visible ? 'Hide element' : 'Show element'}
                         className={`mr-2 h-4 w-4 min-h-4 min-w-4 p-0 ${track.visible ? 'bg-blue-500 hover:bg-blue-500' : 'bg-gray-300 hover:bg-gray-300'}`}
                     />
                     <Button
                         size="icon"
                         variant="ghost"
                         onClick={() => toggleTrackLock(track.id)}
+                        title={track.locked ? 'Unlock track' : 'Lock track'}
                         className={`mr-2 h-4 w-4 min-h-4 min-w-4 p-0 ${track.locked ? 'bg-red-500 hover:bg-red-500' : 'bg-gray-300 hover:bg-gray-300'}`}
                     />
                     <Button
@@ -380,6 +340,7 @@ const Timeline: React.FC = () => {
                                         size="icon"
                                         variant="default"
                                         onClick={() => addKeyframeAtCurrentTime(element.id, prop)}
+                                        disabled={track!.locked}
                                         className="w-4 h-4 min-w-4 min-h-4"
                                         title={`Add ${prop} keyframe`}
                                     >
@@ -649,12 +610,15 @@ const KeyframeMarker: React.FC<{
         ? propertyColors[keyframe.property] || 'bg-blue-500 hover:bg-blue-600'
         : 'bg-blue-500 hover:bg-blue-600';
 
+    const { value } = keyframe;
+    const valueLabel = typeof value === 'object' ? `${Math.round(value.x)}, ${Math.round(value.y)}` : value;
+
     return (
         <div
             className={`absolute w-2 h-2 ${colorClass} rounded-full cursor-pointer`}
             style={{
                 left: keyframe.time * pixelsPerSecond,
-                transform: 'translateY(-50%)',
+                transform: 'translate(-50%, -50%)',
             }}
             onClick={(e) => {
                 e.stopPropagation();
@@ -662,7 +626,7 @@ const KeyframeMarker: React.FC<{
                     onRemove();
                 }
             }}
-            title={`${keyframe.property}: ${keyframe.value} @ ${keyframe.time.toFixed(2)}s (Shift+click to remove)`}
+            title={`${keyframe.property}: ${valueLabel} @ ${keyframe.time.toFixed(2)}s (Shift+click to remove)`}
         />
     );
 };

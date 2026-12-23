@@ -1,4 +1,4 @@
-import { defineConfig } from "vite"
+import { defineConfig } from "vitest/config"
 import react from "@vitejs/plugin-react"
 import { fileURLToPath } from "node:url"
 import { dirname, resolve } from "node:path"
@@ -12,6 +12,9 @@ export default defineConfig({
     alias: {
       "@": resolve(__dirname, "src"),
     },
+  },
+  test: {
+    environment: "jsdom",
   },
   server: {
     proxy: {
