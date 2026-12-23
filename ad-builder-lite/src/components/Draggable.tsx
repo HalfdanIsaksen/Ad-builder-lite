@@ -3,7 +3,6 @@ import { Text, Image as KImage, Group, Rect, Ellipse } from 'react-konva';
 import useImage from 'use-image';
 import { useEditorStore } from '../store/useEditorStore';
 import type { AnyEl, ButtonEl, CircleEl, ImageEl, RectEl, TextEl } from '../Types';
-import { getAnimatedElement, createKonvaAnimations, stopElementAnimations, getAnimatedValue } from '../utils/animation';
 
 type EventProps = {
   draggable: boolean;
@@ -28,16 +27,11 @@ export default function Draggable({
   const select = useEditorStore((s) => s.select);
   const update = useEditorStore((s) => s.updateElement);
   const isSelected = useEditorStore((s) => s.selectedId === el.id);
-  const timeline = useEditorStore((s) => s.timeline);
+  const isPlaying = useEditorStore((s) => s.timeline.isPlaying);
   const currentTool = useEditorStore((s) => s.currentTool);
-  // Only use manual interpolation when NOT playing (for scrubbing)
-  // When playing, let Konva handle all animations
-  const animatedEl = timeline.isPlaying
-    ? el  // Use base element, Konva will animate the actual node
-    : getAnimatedElement(el, timeline.currentTime, timeline.tracks); // Manual interpolation for scrubbing
 
-  const imageEl = el.type === 'image' ? (animatedEl as ImageEl) : null;
-  const buttonEl = el.type === 'button' ? (animatedEl as ButtonEl) : null;
+  const imageEl = el.type === 'image' ? (el as ImageEl) : null;
+  const buttonEl = el.type === 'button' ? (el as ButtonEl) : null;
   const [loadedImage] = useImage(imageEl?.src ?? '', 'anonymous');
   const [loadedButtonBgImage] = useImage(buttonEl?.bgImageSrc || '', 'anonymous');
 
@@ -47,57 +41,17 @@ export default function Draggable({
     if (isSelected) onAttachNode(nodeRef.current);
   }, [isSelected, onAttachNode]);
 
-  // Handle Konva animations when timeline state changes
-  useEffect(() => {
-    const node = nodeRef.current;
-    if (!node) return;
-
-    if (timeline.isPlaying) {
-      // Start Konva animations from current timeline position
-      createKonvaAnimations(
-        node,
-        el.id,
-        timeline.tracks,
-        timeline.currentTime,
-        timeline.playbackSpeed
-      );
-    } else {
-      // Stop animations and set to current timeline position
-      stopElementAnimations(el.id);
-
-      // Set node to current timeline position for smooth transition
-      const animatedEl = getAnimatedElement(el, timeline.currentTime, timeline.tracks);
-      node.x(animatedEl.x);
-      node.y(animatedEl.y);
-      node.width(animatedEl.width);
-      node.height(animatedEl.height);
-      node.rotation(animatedEl.rotation || 0);
-      node.opacity(animatedEl.opacity ?? 1);
-
-      // Handle scale
-      const scale = getAnimatedValue(1, 'scale', el.id, timeline.currentTime, timeline.tracks);
-      node.scaleX(scale);
-      node.scaleY(scale);
-
-      node.getLayer()?.batchDraw();
-    }
-
-    return () => {
-      stopElementAnimations(el.id);
-    };
-  }, [timeline.isPlaying, el, el.id, timeline.tracks, timeline.currentTime, timeline.playbackSpeed]);
-
   const transformStartRef = useRef<{ width: number; height: number; rotation: number } | null>(null);
 
   const eventProps: EventProps = {
-    draggable: !timeline.isPlaying && !disabled && currentTool === 'select',
+    draggable: !isPlaying && !disabled && currentTool === 'select',
     onMouseDown: () => {
-      if (!timeline.isPlaying && !disabled && currentTool === 'select') {
+      if (!isPlaying && !disabled && currentTool === 'select') {
         select(el.id);
       }
     },
     onTap: () => {
-      if (!timeline.isPlaying && !disabled) {
+      if (!isPlaying && !disabled) {
         if (onClick) onClick();
         else if (currentTool === 'select') select(el.id);
       }
@@ -169,7 +123,7 @@ export default function Draggable({
   };
 
   if (el.type === 'text') {
-    const t = animatedEl as TextEl;
+    const t = el as TextEl;
     return (
       <Text
         ref={nodeRef}
@@ -189,7 +143,7 @@ export default function Draggable({
   }
 
   if (el.type === 'image') {
-    const i = animatedEl as ImageEl;
+    const i = el as ImageEl;
     const img = loadedImage;
 
     const frameRef = nodeRef;
@@ -235,7 +189,7 @@ export default function Draggable({
 
 
   if (el.type === 'button') {
-    const b = animatedEl as ButtonEl;
+    const b = el as ButtonEl;
     const bgImg = loadedButtonBgImage;
 
     const radius = 12;
@@ -300,7 +254,7 @@ export default function Draggable({
   }
 
   if (el.type === 'rect') {
-    const r = animatedEl as RectEl;
+    const r = el as RectEl;
     return (
       <Rect
         ref={nodeRef}
@@ -320,7 +274,7 @@ export default function Draggable({
   }
 
   if (el.type === 'circle') {
-    const c = animatedEl as CircleEl;
+    const c = el as CircleEl;
     return (
       <Group
         ref={nodeRef}

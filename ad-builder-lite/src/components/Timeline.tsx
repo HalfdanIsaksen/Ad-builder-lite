@@ -1,7 +1,6 @@
 import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { useEditorStore } from '../store/useEditorStore';
 import type { AnimationProperty, AnimationTrack, Keyframe, AnyEl, } from '../Types';
-import { stopAllAnimations } from '../utils/animation';
 import {
     ChevronDown,
     ChevronRight,
@@ -88,12 +87,6 @@ const Timeline: React.FC = () => {
     const [groupIdToDelete, setGroupIdToDelete] = useState<string>('');
 
     // --- PLAYBACK / SCRUBBER LOGIC ---
-
-    useEffect(() => {
-        if (!timeline.isPlaying) {
-            stopAllAnimations();
-        }
-    }, [timeline.isPlaying]);
 
     useEffect(() => {
         if (!timeline.isPlaying) return;

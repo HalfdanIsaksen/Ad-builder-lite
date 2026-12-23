@@ -314,10 +314,7 @@ export default function CanvasStage() {
 
               {/* Render elements */}
               {elements.map((element) => {
-                // Apply animation if timeline is playing or scrubbing
-                const animatedElement = timeline.isPlaying 
-                  ? element // Let Konva handle animations during playback
-                  : getAnimatedElement(element, timeline.currentTime, timeline.tracks);
+                const animatedElement = getAnimatedElement(element, timeline.currentTime, timeline.tracks);
 
                 return (
                   <Draggable

@@ -1,9 +1,6 @@
 import Konva from 'konva';
 import type { AnimationTrack, Keyframe, AnyEl, EasingType } from '../Types';
 
-// Active Konva animations registry
-const activeAnimations = new Map<string, Konva.Tween[]>();
-
 // Map our easing types to Konva's easing functions
 function getKonvaEasing(easing: EasingType): (t: number, b: number, c: number, d: number) => number {
   switch (easing) {
@@ -16,150 +13,6 @@ function getKonvaEasing(easing: EasingType): (t: number, b: number, c: number, d
     case 'elastic': return (t, b, c, d) => Konva.Easings.ElasticEaseOut(t, b, c, d, 1, 0.3);
     default: return Konva.Easings.EaseOut;
   }
-}
-
-// Create Konva tweens for element animation starting from current time
-export function createKonvaAnimations(
-  node: Konva.Node,
-  elementId: string,
-  tracks: AnimationTrack[],
-  currentTime: number = 0,
-  playbackSpeed: number = 1
-): void {
-  // Clear existing animations
-  stopElementAnimations(elementId);
-
-  // Safety checks
-  if (!node || !elementId || !tracks) return;
-  
-  const track = tracks.find(t => t.elementId === elementId);
-  if (!track || track.keyframes.length === 0) return;
-
-  const animations: Konva.Tween[] = [];
-  
-  // Group keyframes by property
-  const propertiesMap = new Map<string, Keyframe[]>();
-  track.keyframes.forEach(kf => {
-    if (!propertiesMap.has(kf.property)) {
-      propertiesMap.set(kf.property, []);
-    }
-    propertiesMap.get(kf.property)!.push(kf);
-  });
-
-  // Create tweens for each property
-  propertiesMap.forEach((keyframes, property) => {
-    keyframes.sort((a, b) => a.time - b.time);
-    
-    // Find keyframes that occur after current time
-    const futureKeyframes = keyframes.filter(kf => kf.time > currentTime);
-    if (futureKeyframes.length === 0) return;
-    // Handle position property specially
-    if (property === 'position') {
-      // Set initial position based on current time
-      const initialPosition = getAnimatedPosition(elementId, currentTime, tracks);
-      if (initialPosition) node.setAttrs(initialPosition);
-      node.getLayer()?.batchDraw();
-
-      // Create sequential tweens for future position keyframes
-      let lastTime = currentTime;
-      
-      futureKeyframes.forEach((kf) => {
-        const duration = (kf.time - lastTime) * 1000 / playbackSpeed;
-        const delay = (lastTime - currentTime) * 1000 / playbackSpeed;
-        
-         const position = typeof kf.value === 'object' && 'x' in kf.value 
-          ? kf.value 
-          : { x: 0, y: 0 };
-        
-        const tween = new Konva.Tween({
-          node,
-          duration,
-          easing: getKonvaEasing(kf.easing || 'ease-out'),
-          x: position.x,
-          y: position.y
-        });
-        
-        if (delay > 0) {
-          setTimeout(() => tween.play(), delay);
-        } else {
-          setTimeout(() => tween.play(), 16);
-        }
-        
-        animations.push(tween);
-        lastTime = kf.time;
-      });
-    } else {
-      // Handle other properties (width, height, rotation, opacity, scale)
-      const initialValue = getAnimatedValue(node.getAttr(property) || 0, 
-      property, 
-      elementId, 
-      currentTime, 
-      tracks
-      );
-      
-      if (property === 'scale') {
-        node.scaleX(initialValue);
-        node.scaleY(initialValue);
-      } else {
-        node.setAttr(property, initialValue);
-      }
-      node.getLayer()?.batchDraw();
-      
-      let lastTime = currentTime;
-      
-      futureKeyframes.forEach((kf) => {
-        const duration = (kf.time - lastTime) * 1000 / playbackSpeed;
-        const delay = (lastTime - currentTime) * 1000 / playbackSpeed;
-        
-        const tweenConfig: any = {
-          node,
-          duration,
-          easing: getKonvaEasing(kf.easing || 'ease-out')
-        };
-
-        const value = typeof kf.value === 'number' ? kf.value : 1;
-
-        if (property === 'scale') {
-          tweenConfig.scaleX = value;
-          tweenConfig.scaleY = value;
-        } else {
-          tweenConfig[property] = value;
-        }
-
-        const tween = new Konva.Tween(tweenConfig);
-        
-        if (delay > 0) {
-          setTimeout(() => tween.play(), delay);
-        } else {
-          setTimeout(() => tween.play(), 16);
-        }
-        
-        animations.push(tween);
-        lastTime = kf.time;
-      });
-    }
-  });
-
-  activeAnimations.set(elementId, animations);
-}
-
-// Stop all animations for an element
-export function stopElementAnimations(elementId: string): void {
-  const animations = activeAnimations.get(elementId);
-  if (animations) {
-    animations.forEach(tween => {
-      tween.destroy();
-    });
-    activeAnimations.delete(elementId);
-  }
-}
-
-// Stop all active animations
-export function stopAllAnimations(): void {
-  activeAnimations.forEach((animations) => {
-    animations.forEach(tween => tween.destroy());
-  });
-  activeAnimations.clear();
 }
 
 type NumericKeyframe = Keyframe & { value: number };
@@ -210,51 +63,23 @@ export function getAnimatedValue(
   return keyframes.length > 0 ? interpolate(keyframes, currentTime) : baseValue;
 }
 
-// Apply all animations to an element (for timeline scrubbing)
+// The element as it looks at a given time, for scrubbing, playback and keyframe capture
 export function getAnimatedElement(
   element: AnyEl,
   currentTime: number,
   tracks: AnimationTrack[]
 ): AnyEl {
-  const animatedElement = { ...element };
+  const valueOf = (property: string, base: number) =>
+    getAnimatedValue(base, property, element.id, currentTime, tracks);
+  // Scale is a multiplier on width and height
+  const scale = valueOf('scale', 1);
 
-  const position = getAnimatedPosition(element.id, currentTime, tracks);
-  if (position) Object.assign(animatedElement, position);
-
-  // Handle other properties with proper fallbacks
-  const animatedWidth = getAnimatedValue(element.width, 'width', element.id, currentTime, tracks);
-  if (animatedWidth !== element.width) animatedElement.width = animatedWidth;
-
-  const animatedHeight = getAnimatedValue(element.height, 'height', element.id, currentTime, tracks);
-  if (animatedHeight !== element.height) animatedElement.height = animatedHeight;
-
-  const animatedRotation = getAnimatedValue(element.rotation || 0, 'rotation', element.id, currentTime, tracks);
-  animatedElement.rotation = animatedRotation;
-
-  const animatedOpacity = getAnimatedValue(element.opacity ?? 1, 'opacity', element.id, currentTime, tracks);
-  animatedElement.opacity = animatedOpacity;
-
-  // Scale is applied as a multiplier to width/height
-  const scale = getAnimatedValue(1, 'scale', element.id, currentTime, tracks);
-  if (scale !== 1 && scale > 0) {
-    animatedElement.width *= scale;
-    animatedElement.height *= scale;
-  }
-
-  return animatedElement;
-}
-
-
-// Check if an element has any animations
-export function hasAnimations(elementId: string, tracks: AnimationTrack[]): boolean {
-  return tracks.some(track => track.elementId === elementId && track.keyframes.length > 0);
-}
-
-// Get all animated properties for an element
-export function getAnimatedProperties(elementId: string, tracks: AnimationTrack[]): string[] {
-  const track = tracks.find(t => t.elementId === elementId);
-  if (!track) return [];
-  
-  const properties = new Set(track.keyframes.map(kf => kf.property));
-  return Array.from(properties);
+  return {
+    ...element,
+    ...getAnimatedPosition(element.id, currentTime, tracks),
+    width: valueOf('width', element.width) * scale,
+    height: valueOf('height', element.height) * scale,
+    rotation: valueOf('rotation', element.rotation ?? 0),
+    opacity: valueOf('opacity', element.opacity ?? 1),
+  };
 }

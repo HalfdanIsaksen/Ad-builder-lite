@@ -58,4 +58,9 @@ describe('getAnimatedElement', () => {
   it('keeps the base position without position keyframes', () => {
     expect(getAnimatedElement(rect, 0, [track('width', [[0, 10]])])).toMatchObject({ x: 40, y: 40, width: 10 });
   });
+
+  it('applies scale to the size once', () => {
+    expect(getAnimatedElement(rect, 0, [track('scale', [[0, 2]])])).toMatchObject({ width: 200, height: 100 });
+    expect(getAnimatedElement(rect, 0, [track('scale', [[0, 0]])])).toMatchObject({ width: 0, height: 0 });
+  });
 });
