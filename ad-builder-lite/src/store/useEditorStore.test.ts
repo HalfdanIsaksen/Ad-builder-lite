@@ -39,6 +39,55 @@ describe('playback clock', () => {
   });
 });
 
+describe('keyframe editing', () => {
+  const addRect = () => {
+    store().addElement('rect', { x: 10, y: 20, width: 100, height: 50 });
+    return store().elements[0].id;
+  };
+  const keyframes = () => timeline().tracks[0].keyframes;
+
+  it('replaces the keyframe at the same time instead of adding another', () => {
+    const id = addRect();
+    store().addKeyframe(id, 'opacity', 1, 0.2);
+    store().addKeyframe(id, 'opacity', 1, 0.8);
+    store().addKeyframe(id, 'rotation', 1, 45);
+    expect(keyframes().map((kf) => [kf.property, kf.value])).toEqual([['opacity', 0.8], ['rotation', 45]]);
+  });
+
+  it('edits the element when the property is not animated', () => {
+    const id = addRect();
+    store().addKeyframe(id, 'opacity', 0, 1);
+    store().updateElement(id, { x: 99 });
+    expect(store().elements[0].x).toBe(99);
+    expect(keyframes()).toHaveLength(1);
+  });
+
+  it('writes a keyframe at the playhead when the property is animated', () => {
+    const id = addRect();
+    store().addKeyframe(id, 'position', 0, { x: 10, y: 20 });
+    store().setTimelineTime(2);
+    store().updateElement(id, { x: 60 });
+    expect(keyframes()[1]).toMatchObject({ time: 2, value: { x: 60, y: 20 } });
+    expect(store().elements[0]).toMatchObject({ x: 10, y: 20 });
+  });
+
+  it('adds no keyframe for animated values an edit leaves unchanged', () => {
+    const id = addRect();
+    store().addKeyframe(id, 'rotation', 0, 30);
+    store().setTimelineTime(2);
+    store().updateElement(id, { x: 5, y: 5, rotation: 30 });
+    expect(keyframes()).toHaveLength(1);
+    expect(store().elements[0]).toMatchObject({ x: 5, rotation: 0 });
+  });
+
+  it('stores a resized width without the scale', () => {
+    const id = addRect();
+    store().addKeyframe(id, 'scale', 0, 2);
+    store().updateElement(id, { width: 300 });
+    expect(store().elements[0].width).toBe(150);
+  });
+});
+
 describe('saved project', () => {
   const KEY = 'adbuilder-lite';
 

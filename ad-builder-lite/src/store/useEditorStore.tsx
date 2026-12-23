@@ -1,8 +1,9 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, type PersistStorage } from 'zustand/middleware';
 import { shallow } from 'zustand/shallow';
-import type { AnyEl, CanvasPreset, ElementType, TimelineState, Keyframe, AnimationProperty, Tool, LayerGroup, LayerGroupId } from '../Types';
+import type { AnyEl, CanvasPreset, ElementType, TimelineState, Keyframe, AnimationProperty, AnimationTrack, Tool, LayerGroup, LayerGroupId } from '../Types';
 import type { ImportedTemplateData } from '../utils/exporters';
+import { getAnimatedElement, getAnimatedValue } from '../utils/animation';
 import { fileToDataURL } from '../utils/files';
 
 function uid() { return Math.random().toString(36).slice(2, 9); }
@@ -16,6 +17,52 @@ function createDefaultTimeline(): TimelineState {
         loop: false,
         tracks: []
     };
+}
+
+const SAME_TIME = 0.01; // seconds; keyframes closer than this are the same keyframe
+
+// Add a keyframe, or replace the value of the one already at that time
+function withKeyframe(track: AnimationTrack, property: AnimationProperty, time: number, value: Keyframe['value']): AnimationTrack {
+    const existing = track.keyframes.find(kf => kf.property === property && Math.abs(kf.time - time) < SAME_TIME);
+    const keyframes = existing
+        ? track.keyframes.map(kf => kf === existing ? { ...kf, value } : kf)
+        : [...track.keyframes, { id: uid(), time, elementId: track.elementId, property, value, easing: 'ease-out' as const }]
+            .sort((a, b) => a.time - b.time);
+    return { ...track, keyframes };
+}
+
+// Apply an edit made at the playhead: animated properties become keyframes, the rest changes the element
+function editElement(element: AnyEl, patch: Partial<AnyEl>, timeline: TimelineState): { element: AnyEl; track?: AnimationTrack } {
+    const { currentTime, tracks } = timeline;
+    const base = { ...patch };
+    let track = tracks.find(t => t.elementId === element.id);
+    if (!track) return { element: { ...element, ...base } as AnyEl };
+
+    const shown = getAnimatedElement(element, currentTime, tracks);
+    const isAnimated = (property: AnimationProperty) => track!.keyframes.some(kf => kf.property === property);
+
+    if (isAnimated('position') && (patch.x !== undefined || patch.y !== undefined)) {
+        const { x = shown.x, y = shown.y } = patch;
+        if (x !== shown.x || y !== shown.y) track = withKeyframe(track, 'position', currentTime, { x, y });
+        delete base.x;
+        delete base.y;
+    }
+
+    // The edited size is the size on screen, which includes scale
+    const scale = getAnimatedValue(1, 'scale', element.id, currentTime, tracks) || 1;
+    for (const property of ['width', 'height', 'rotation', 'opacity'] as const) {
+        const edited = patch[property];
+        if (edited === undefined) continue;
+        const value = property === 'width' || property === 'height' ? edited / scale : edited;
+        if (isAnimated(property)) {
+            if (edited !== shown[property]) track = withKeyframe(track, property, currentTime, value);
+            delete base[property];
+        } else {
+            base[property] = value;
+        }
+    }
+
+    return { element: { ...element, ...base } as AnyEl, track };
 }
 
 type State = {
@@ -296,9 +343,17 @@ export const useEditorStore = create<State & Actions>()(
                 }));
             },
 
-            updateElement: (id, patch) => set((s) => ({
-                elements: s.elements.map((e) => (e.id === id ? { ...e, ...(patch as any) } : e)),
-            })),
+            updateElement: (id, patch) => set((s) => {
+                const current = s.elements.find((e) => e.id === id);
+                if (!current) return s;
+                const { element, track } = editElement(current, patch, s.timeline);
+                return {
+                    elements: s.elements.map((e) => (e.id === id ? element : e)),
+                    ...(track && {
+                        timeline: { ...s.timeline, tracks: s.timeline.tracks.map((t) => (t.id === track.id ? track : t)) },
+                    }),
+                };
+            }),
 
             removeElement: (id) => set((s) => ({ elements: s.elements.filter((e) => e.id !== id), selectedId: s.selectedId === id ? null : s.selectedId })),
 
@@ -444,36 +499,20 @@ export const useEditorStore = create<State & Actions>()(
                 timeline: { ...s.timeline, loop: !s.timeline.loop }
             })),
 
-            addKeyframe: (elementId, property, time, value: number | { x: number; y: number }) => set((s) => {
-                const trackIndex = s.timeline.tracks.findIndex(t => t.elementId === elementId);
-                const tracks = [...s.timeline.tracks];
-
-                const keyframe: Keyframe = {
-                    id: uid(),
-                    time,
-                    elementId,
-                    property,
-                    value,
-                    easing: 'ease-out'
+            addKeyframe: (elementId, property, time, value) => set((s) => {
+                const existing = s.timeline.tracks.find(t => t.elementId === elementId);
+                const track = withKeyframe(
+                    existing ?? { id: uid(), elementId, keyframes: [], visible: true, locked: false, expanded: true },
+                    property, time, value
+                );
+                return {
+                    timeline: {
+                        ...s.timeline,
+                        tracks: existing
+                            ? s.timeline.tracks.map(t => t === existing ? track : t)
+                            : [...s.timeline.tracks, track],
+                    },
                 };
-
-                if (trackIndex >= 0) {
-                    tracks[trackIndex] = {
-                        ...tracks[trackIndex],
-                        keyframes: [...tracks[trackIndex].keyframes, keyframe].sort((a, b) => a.time - b.time)
-                    };
-                } else {
-                    tracks.push({
-                        id: uid(),
-                        elementId,
-                        keyframes: [keyframe],
-                        visible: true,
-                        locked: false,
-                        expanded: true
-                    });
-                }
-
-                return { timeline: { ...s.timeline, tracks } };
             }),
 
             updateKeyframe: (keyframeId, updates) => set((s) => ({

@@ -1,5 +1,6 @@
 import { useEditorStore } from '../store/useEditorStore';
 import type { AnyEl } from '../Types';
+import { getAnimatedElement } from '../utils/animation';
 import { useMemo, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -10,8 +11,12 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 export default function Inspector() {
-    const { elements, selectedId, updateElement, removeElement, replaceImageFromFile, replaceButtonBgFromFile } = useEditorStore();
-    const el = useMemo<AnyEl | undefined>(() => elements.find((e) => e.id === selectedId), [elements, selectedId]);
+    const { elements, selectedId, updateElement, removeElement, replaceImageFromFile, replaceButtonBgFromFile, timeline } = useEditorStore();
+    // Show the values at the playhead, since that is what an edit changes
+    const el = useMemo<AnyEl | undefined>(() => {
+        const base = elements.find((e) => e.id === selectedId);
+        return base && getAnimatedElement(base, timeline.currentTime, timeline.tracks);
+    }, [elements, selectedId, timeline.currentTime, timeline.tracks]);
 
     const fileRef = useRef<HTMLInputElement>(null);
     const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {

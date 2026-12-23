@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { useEditorStore } from '../store/useEditorStore';
 import type { AnimationProperty, AnimationTrack, Keyframe, AnyEl, } from '../Types';
+import { getAnimatedPosition, getAnimatedValue } from '../utils/animation';
 import {
     ChevronDown,
     ChevronRight,
@@ -160,29 +161,11 @@ const Timeline: React.FC = () => {
         const element = elements.find((el) => el.id === elementId);
         if (!element) return;
 
-        let currentValue: number | { x: number; y: number };
-        switch (property) {
-            case 'position':
-                currentValue = { x: Number(element.x) || 0, y: Number(element.y) || 0 };
-                break;
-            case 'width':
-                currentValue = element.width;
-                break;
-            case 'height':
-                currentValue = element.height;
-                break;
-            case 'rotation':
-                currentValue = (element as any).rotation || 0;
-                break;
-            case 'opacity':
-                currentValue = (element as any).opacity ?? 1;
-                break;
-            case 'scale':
-                currentValue = 1;
-                break;
-            default:
-                currentValue = 0;
-        }
+        // Capture what is on the canvas now, not the element's base value
+        const base = { rotation: 0, opacity: 1, scale: 1, ...element };
+        const currentValue = property === 'position'
+            ? getAnimatedPosition(elementId, timeline.currentTime, timeline.tracks) ?? { x: element.x, y: element.y }
+            : getAnimatedValue(base[property], property, elementId, timeline.currentTime, timeline.tracks);
 
         addKeyframe(elementId, property, timeline.currentTime, currentValue);
     };
