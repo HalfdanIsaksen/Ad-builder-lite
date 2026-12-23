@@ -1,7 +1,6 @@
 // utils/exporters.ts
 import type {
   AnyEl,
-  TextEl,
   ImageEl,
   ButtonEl,
   CanvasPreset,
@@ -268,71 +267,45 @@ export async function exportHTML5Banner(
   preset: CanvasPreset,
   opts: ExportOptions
 ) {
-  const { sx, sy, w, h } = getScale(preset);
+  const { w, h } = getScale(preset);
 
   const zip = new JSZip();
   const assets = zip.folder('assets')!;
 
-  // Deduplicate embedded images (data URLs) → add to /assets and map to filenames
+  // Move embedded images (data URLs) to /assets, once per image; other sources stay as they are
   const imageMap = new Map<string, string>(); // dataURL -> "assets/name.ext"
-  const addImageFromDataURL = (dataUrl: string, name: string) => {
-    const { blob, ext } = dataURLtoBlob(dataUrl);
-    const filename = `assets/${name}.${ext}`;
-    assets.file(`${name}.${ext}`, blob);
-    imageMap.set(dataUrl, filename);
-    return filename;
+  const collect = (src: string, name: string) => {
+    if (!isDataURL(src)) return src;
+    if (!imageMap.has(src)) {
+      const { blob, ext } = dataURLtoBlob(src);
+      assets.file(`${name}.${ext}`, blob);
+      imageMap.set(src, `assets/${name}.${ext}`);
+    }
+    return imageMap.get(src)!;
   };
 
-  const layers: string[] = [];
+  const collected = elements.map((el): AnyEl => {
+    if (el.type === 'image') return { ...el, src: collect(el.src, `img_${el.id}`) };
+    if (el.type === 'button' && el.bgType === 'image' && el.bgImageSrc) return { ...el, bgImageSrc: collect(el.bgImageSrc, `btnbg_${el.id}`) };
+    return el;
+  });
 
-  for (const el of elements) {
-    const rot = (el as any).rotation ?? 0;
-    const op = (el as any).opacity ?? 1;
-    const baseStyle = (
-      left: number, top: number, width?: number, height?: number, extra = ''
-    ) =>
-      `position:absolute;left:${left * sx}px;top:${top * sy}px;` +
-      (width != null ? `width:${width * sx}px;` : '') +
-      (height != null ? `height:${height * sy}px;` : '') +
-      `opacity:${op};transform-origin:0 0;transform:rotate(${rot}deg);${extra}`;
+  zip.file('index.html', buildStaticHTML(collected, preset, opts));
+  const blob = await zip.generateAsync({ type: 'blob' });
+  saveAs(blob, `banner_${w}x${h}.zip`);
+}
 
-    if (el.type === 'text') {
-      const t = el as TextEl;
-      const fs = Math.max(1, (t.fontSize ?? 16) * sy);
-      layers.push(
-        `<div class="layer text" style="${baseStyle(t.x, t.y, t.width, t.height, `color:${t.fill ?? '#111'};font-size:${fs}px;line-height:1.15;font-weight:600;white-space:pre-wrap;`)}">${escapeHtml(t.text ?? '')}</div>`
-      );
-      continue;
-    }
+// The static banner page. Image sources must already point at their exported files.
+export function buildStaticHTML(elements: AnyEl[], preset: CanvasPreset, opts: ExportOptions): string {
+  const { sx, sy, w, h } = getScale(preset);
 
-    if (el.type === 'image') {
-      const i = el as ImageEl;
-      let src = i.src;
-      if (isDataURL(src)) src = imageMap.get(src) ?? addImageFromDataURL(src, `img_${i.id}`);
-      layers.push(
-        `<img class="layer image" src="./${src}" alt="" style="${baseStyle(i.x, i.y, i.width, i.height, 'object-fit:cover;')}">`
-      );
-      continue;
-    }
+  // Plain divs, even for buttons with a link: the whole banner opens the clickTag
+  const layers = elements.map((el) => {
+    const text = el.type === 'text' ? el.text : el.type === 'button' ? el.label || 'Button' : '';
+    return `    <div class="layer" style="${escapeHtml(buildElementStyle(el, sx, sy))}">${escapeHtml(text ?? '')}</div>`;
+  });
 
-    if (el.type === 'button') {
-      const b = el as ButtonEl;
-      let bg = `background:${b.fill ?? '#2563eb'};`;
-      if (b.bgType === 'image' && b.bgImageSrc) {
-        let bgSrc = b.bgImageSrc;
-        if (isDataURL(bgSrc)) bgSrc = imageMap.get(bgSrc) ?? addImageFromDataURL(bgSrc, `btnbg_${b.id}`);
-        const fit = b.imageFit ?? 'stretch';
-        const sizeRule = fit === 'contain' ? 'contain' : fit === 'cover' ? 'cover' : '100% 100%';
-        bg = `background-image:url('./${bgSrc}');background-repeat:no-repeat;background-position:center;background-size:${sizeRule};`;
-      }
-      layers.push(
-        `<div class="layer button" style="${baseStyle(b.x, b.y, b.width, b.height, `border-radius:12px;display:flex;align-items:center;justify-content:center;${bg}`)}"><span style="color:${b.textColor ?? '#fff'};font-weight:600;">${escapeHtml(b.label ?? 'Button')}</span></div>`
-      );
-      continue;
-    }
-  }
-
-  const html = String.raw`<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -341,13 +314,13 @@ export async function exportHTML5Banner(
   <style>
     html,body{margin:0;padding:0}
     #banner{width:${w}px;height:${h}px;position:relative;overflow:hidden;background:${opts.backgroundColor ?? '#fff'};cursor:pointer;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
-    .layer{will-change:transform,opacity}
-    .text,.image,.button{animation:fadeIn 300ms ease-out both}
-    @keyframes fadeIn{from{opacity:0;transform:scale(0.98)}to{opacity:1;transform:scale(1)}}
+    .layer{position:absolute;box-sizing:border-box;transform-origin:0 0;animation:fadeIn 300ms ease-out both}
+    /* No end state, so each layer fades to its own opacity and keeps its rotation */
+    @keyframes fadeIn{from{opacity:0;scale:0.98}}
     .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
   </style>
   <script>
-    window.clickTag = window.clickTag || ${JSON.stringify(opts.clickUrl)};
+    window.clickTag = window.clickTag || ${JSON.stringify(opts.clickUrl).replace(/</g, '\\u003c')};
   </script>
 </head>
 <body>
@@ -362,12 +335,7 @@ ${layers.join('\n')}
   </script>
 </body>
 </html>`;
-
-  zip.file('index.html', html);
-  const blob = await zip.generateAsync({ type: 'blob' });
-  saveAs(blob, `banner_${w}x${h}.zip`);
 }
-
 
 const EASING_SAMPLES = 32;
 

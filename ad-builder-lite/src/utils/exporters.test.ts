@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildAnimatedHTML } from './exporters';
+import { buildAnimatedHTML, buildStaticHTML } from './exporters';
 import type { AnimationTrack, AnyEl, Keyframe, TimelineState } from '../Types';
 
 const rect: AnyEl = { id: '9abc', type: 'rect', x: 10, y: 20, width: 100, height: 50, fill: '#ff0000' };
@@ -68,5 +68,46 @@ describe('buildAnimatedHTML', () => {
 
   it('keeps an element opacity of 0', () => {
     expect(build([{ ...rect, opacity: 0 }]).html).toContain('opacity: 0;');
+  });
+});
+
+describe('buildStaticHTML', () => {
+  const page = (elements: AnyEl[]) => {
+    const html = buildStaticHTML(elements, 'desktop', { clickUrl: 'https://example.com/</script>' });
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    return { html, doc, layers: [...doc.querySelectorAll<HTMLElement>('.layer')] };
+  };
+
+  it('exports every element type', () => {
+    const { layers } = page([
+      rect,
+      { ...rect, id: '1', type: 'circle' },
+      { ...rect, id: '2', type: 'text', text: '<b>', fontSize: 20 },
+      { ...rect, id: '3', type: 'image', src: 'assets/a.png' },
+      { ...rect, id: '4', type: 'button', label: 'Go' },
+    ]);
+    expect(layers.map((el) => el.textContent)).toEqual(['', '', '<b>', '', 'Go']);
+    expect(layers[0].style.backgroundColor).toBe('rgb(255, 0, 0)');
+    expect(layers[1].style.borderRadius).toBe('50%');
+  });
+
+  it('keeps opacity and rotation, also after the fade-in', () => {
+    const { html, layers } = page([{ ...rect, opacity: 0.5, rotation: 30 }]);
+    expect(layers[0].style.opacity).toBe('0.5');
+    expect(layers[0].style.transform).toBe('rotate(30deg)');
+    expect(html).toContain('@keyframes fadeIn{from{opacity:0;scale:0.98}}');
+  });
+
+  it('leaves web image addresses alone and points local ones at the zip', () => {
+    const image = { ...rect, type: 'image' as const };
+    const { layers } = page([{ ...image, src: 'https://example.com/a.png?x=1&y=2' }, { ...image, src: 'assets/a.png' }]);
+    expect(layers[0].getAttribute('style')).toContain("url('https://example.com/a.png?x=1&y=2')");
+    expect(layers[1].getAttribute('style')).toContain("url('./assets/a.png')");
+  });
+
+  it('contains scripts browsers can parse', () => {
+    const scripts = [...page([rect]).doc.querySelectorAll('script')];
+    expect(scripts).toHaveLength(2);
+    scripts.forEach((script) => expect(() => new Function(script.textContent!)).not.toThrow());
   });
 });
