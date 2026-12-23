@@ -88,6 +88,50 @@ describe('keyframe editing', () => {
   });
 });
 
+describe('tracks', () => {
+  const addAnimatedRect = () => {
+    store().addElement('rect', { x: 10, y: 20 });
+    const id = store().elements[0].id;
+    store().addKeyframe(id, 'position', 0, { x: 10, y: 20 });
+    return id;
+  };
+
+  it('keeps a locked track unchanged', () => {
+    const id = addAnimatedRect();
+    store().toggleTrackLock(timeline().tracks[0].id);
+    const before = timeline().tracks;
+    store().addKeyframe(id, 'opacity', 1, 0);
+    store().updateElement(id, { x: 500 });
+    store().removeKeyframe(before[0].keyframes[0].id);
+    expect(timeline().tracks).toEqual(before);
+    expect(store().elements[0].x).toBe(10);
+  });
+
+  it('deletes the track with its element', () => {
+    store().removeElement(addAnimatedRect());
+    expect(timeline().tracks).toEqual([]);
+  });
+
+  it('keeps other empty tracks when the last keyframe of one is removed', () => {
+    addAnimatedRect();
+    store().addElement('circle');
+    store().createAnimationTrack(store().elements[1].id);
+    store().removeKeyframe(timeline().tracks[0].keyframes[0].id);
+    expect(timeline().tracks.map((t) => t.elementId)).toEqual([store().elements[1].id]);
+  });
+
+  it('keeps the playhead and duration valid when shortening', () => {
+    const id = addAnimatedRect();
+    store().addKeyframe(id, 'opacity', 9, 0);
+    store().setTimelineTime(8);
+    store().setTimelineDuration(5);
+    expect(timeline()).toMatchObject({ duration: 5, currentTime: 5 });
+    store().setTimelineDuration(NaN);
+    expect(timeline().duration).toBe(1);
+    expect(timeline().tracks[0].keyframes).toHaveLength(2);
+  });
+});
+
 describe('saved project', () => {
   const KEY = 'adbuilder-lite';
 

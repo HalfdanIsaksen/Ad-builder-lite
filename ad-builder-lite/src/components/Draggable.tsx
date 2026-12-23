@@ -17,12 +17,14 @@ export default function Draggable({
   el,
   onAttachNode,
   onClick,
-  disabled = false
+  disabled = false,
+  locked = false
 }: {
   el: AnyEl;
   onAttachNode: (node: any | null) => void;
   onClick?: () => void;
   disabled?: boolean;
+  locked?: boolean; // selectable, but not movable
 }) {
   const select = useEditorStore((s) => s.select);
   const update = useEditorStore((s) => s.updateElement);
@@ -44,7 +46,7 @@ export default function Draggable({
   const transformStartRef = useRef<{ width: number; height: number; rotation: number } | null>(null);
 
   const eventProps: EventProps = {
-    draggable: !isPlaying && !disabled && currentTool === 'select',
+    draggable: !isPlaying && !disabled && !locked && currentTool === 'select',
     onMouseDown: () => {
       if (!isPlaying && !disabled && currentTool === 'select') {
         select(el.id);

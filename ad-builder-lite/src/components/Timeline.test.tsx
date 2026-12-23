@@ -32,4 +32,13 @@ describe('Timeline', () => {
     fireEvent.click(play);
     expect(store().timeline.isPlaying).toBe(false);
   });
+
+  it('leaves the playhead alone when using the track buttons', () => {
+    store().setTimelineTime(3);
+    render(<Timeline />);
+    fireEvent.click(screen.getByTitle('Hide element'));
+    fireEvent.click(screen.getByTitle('Lock track'));
+    expect(track()).toMatchObject({ visible: false, locked: true });
+    expect(store().timeline.currentTime).toBe(3);
+  });
 });

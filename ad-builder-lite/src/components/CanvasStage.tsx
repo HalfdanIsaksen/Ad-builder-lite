@@ -32,6 +32,10 @@ export default function CanvasStage() {
   const sx = size.w / DESIGN.w;
   const sy = size.h / DESIGN.h;
 
+  const selectedTrack = timeline.tracks.find((t) => t.elementId === selectedId);
+  const canTransform = !!selectedId && currentTool === 'select' && !timeline.isPlaying
+    && selectedTrack?.visible !== false && !selectedTrack?.locked;
+
   const transformerRef = useRef<any>(null);
   const [selectedNode, setSelectedNode] = useState<any | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -56,8 +60,8 @@ export default function CanvasStage() {
     if (!tr) return;
     tr.nodes(selectedNode ? [selectedNode] : []);
     tr.getLayer()?.batchDraw();
-    // The Transformer is unmounted while playing or using another tool, so reattach it afterwards
-  }, [selectedNode, selectedId, elements, timeline.isPlaying, currentTool]);
+    // The Transformer is unmounted while canTransform is false, so reattach it afterwards
+  }, [selectedNode, selectedId, elements, canTransform]);
 
   const selectedEl = useMemo(
     () => elements.find((e) => e.id === selectedId),
@@ -315,6 +319,9 @@ export default function CanvasStage() {
 
               {/* Render elements */}
               {elements.map((element) => {
+                const track = timeline.tracks.find((t) => t.elementId === element.id);
+                if (track?.visible === false) return null;
+
                 const animatedElement = getAnimatedElement(element, timeline.currentTime, timeline.tracks);
 
                 return (
@@ -327,6 +334,7 @@ export default function CanvasStage() {
                       }
                     }}
                     disabled={currentTool !== 'select'}
+                    locked={track?.locked}
                   />
                 );
               })}
@@ -369,7 +377,7 @@ export default function CanvasStage() {
             </Group>
 
             {/* Transformer for selected element - outside the scaled group */}
-            {selectedId && currentTool === 'select' && !timeline.isPlaying && (
+            {canTransform && (
               <Transformer
                 ref={transformerRef}
                 enabledAnchors={[

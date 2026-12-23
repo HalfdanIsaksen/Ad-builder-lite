@@ -195,18 +195,23 @@ const Timeline: React.FC = () => {
 
         return (
             <div key={track.id} className="border-b border-gray-200">
-                {/* Track Header */}
-                <div className="flex items-center h-10 bg-gray-50 px-2 border-r border-gray-200">
+                {/* Track Header; its clicks must not reach the timeline, which would move the playhead */}
+                <div
+                    className="flex items-center h-10 bg-gray-50 px-2 border-r border-gray-200"
+                    onClick={(e) => e.stopPropagation()}
+                >
                     <Button
                         size="icon"
                         variant="ghost"
                         onClick={() => toggleTrackVisibility(track.id)}
+                        title={track.visible ? 'Hide element' : 'Show element'}
                         className={`mr-2 h-4 w-4 min-h-4 min-w-4 p-0 ${track.visible ? 'bg-blue-500 hover:bg-blue-500' : 'bg-gray-300 hover:bg-gray-300'}`}
                     />
                     <Button
                         size="icon"
                         variant="ghost"
                         onClick={() => toggleTrackLock(track.id)}
+                        title={track.locked ? 'Unlock track' : 'Lock track'}
                         className={`mr-2 h-4 w-4 min-h-4 min-w-4 p-0 ${track.locked ? 'bg-red-500 hover:bg-red-500' : 'bg-gray-300 hover:bg-gray-300'}`}
                     />
                     <Button
@@ -335,6 +340,7 @@ const Timeline: React.FC = () => {
                                         size="icon"
                                         variant="default"
                                         onClick={() => addKeyframeAtCurrentTime(element.id, prop)}
+                                        disabled={track!.locked}
                                         className="w-4 h-4 min-w-4 min-h-4"
                                         title={`Add ${prop} keyframe`}
                                     >
@@ -604,6 +610,9 @@ const KeyframeMarker: React.FC<{
         ? propertyColors[keyframe.property] || 'bg-blue-500 hover:bg-blue-600'
         : 'bg-blue-500 hover:bg-blue-600';
 
+    const { value } = keyframe;
+    const valueLabel = typeof value === 'object' ? `${Math.round(value.x)}, ${Math.round(value.y)}` : value;
+
     return (
         <div
             className={`absolute w-2 h-2 ${colorClass} rounded-full cursor-pointer`}
@@ -617,7 +626,7 @@ const KeyframeMarker: React.FC<{
                     onRemove();
                 }
             }}
-            title={`${keyframe.property}: ${keyframe.value} @ ${keyframe.time.toFixed(2)}s (Shift+click to remove)`}
+            title={`${keyframe.property}: ${valueLabel} @ ${keyframe.time.toFixed(2)}s (Shift+click to remove)`}
         />
     );
 };

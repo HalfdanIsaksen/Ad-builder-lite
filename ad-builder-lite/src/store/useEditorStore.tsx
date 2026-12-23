@@ -21,8 +21,9 @@ function createDefaultTimeline(): TimelineState {
 
 const SAME_TIME = 0.01; // seconds; keyframes closer than this are the same keyframe
 
-// Add a keyframe, or replace the value of the one already at that time
+// Add a keyframe, or replace the value of the one already at that time. Locked tracks stay as they are.
 function withKeyframe(track: AnimationTrack, property: AnimationProperty, time: number, value: Keyframe['value']): AnimationTrack {
+    if (track.locked) return track;
     const existing = track.keyframes.find(kf => kf.property === property && Math.abs(kf.time - time) < SAME_TIME);
     const keyframes = existing
         ? track.keyframes.map(kf => kf === existing ? { ...kf, value } : kf)
@@ -355,7 +356,11 @@ export const useEditorStore = create<State & Actions>()(
                 };
             }),
 
-            removeElement: (id) => set((s) => ({ elements: s.elements.filter((e) => e.id !== id), selectedId: s.selectedId === id ? null : s.selectedId })),
+            removeElement: (id) => set((s) => ({
+                elements: s.elements.filter((e) => e.id !== id),
+                selectedId: s.selectedId === id ? null : s.selectedId,
+                timeline: { ...s.timeline, tracks: s.timeline.tracks.filter((t) => t.elementId !== id) },
+            })),
 
             select: (id) => set({ selectedId: id }),
 
@@ -380,7 +385,7 @@ export const useEditorStore = create<State & Actions>()(
                     elements: data.elements,
                     selectedId: null,
                     preset: data.preset ?? state.preset,
-                    timeline: data.timeline ? { ...createDefaultTimeline(), ...data.timeline, isPlaying: false } : createDefaultTimeline(),
+                    timeline: atRest({ ...createDefaultTimeline(), ...data.timeline }),
                     layerGroups: []
                 };
             }),
@@ -487,9 +492,10 @@ export const useEditorStore = create<State & Actions>()(
                 return { timeline: { ...s.timeline, currentTime: duration, isPlaying: false } };
             }),
 
-            setTimelineDuration: (duration) => set((s) => ({
-                timeline: { ...s.timeline, duration: Math.max(1, duration) }
-            })),
+            setTimelineDuration: (value) => set((s) => {
+                const duration = Math.max(1, value || 1);
+                return { timeline: { ...s.timeline, duration, currentTime: Math.min(s.timeline.currentTime, duration) } };
+            }),
 
             setPlaybackSpeed: (speed) => set((s) => ({
                 timeline: { ...s.timeline, playbackSpeed: speed }
@@ -518,22 +524,23 @@ export const useEditorStore = create<State & Actions>()(
             updateKeyframe: (keyframeId, updates) => set((s) => ({
                 timeline: {
                     ...s.timeline,
-                    tracks: s.timeline.tracks.map(track => ({
+                    tracks: s.timeline.tracks.map(track => track.locked ? track : {
                         ...track,
                         keyframes: track.keyframes.map(kf =>
                             kf.id === keyframeId ? { ...kf, ...updates } : kf
                         )
-                    }))
+                    })
                 }
             })),
 
             removeKeyframe: (keyframeId) => set((s) => ({
                 timeline: {
                     ...s.timeline,
-                    tracks: s.timeline.tracks.map(track => ({
-                        ...track,
-                        keyframes: track.keyframes.filter(kf => kf.id !== keyframeId)
-                    })).filter(track => track.keyframes.length > 0)
+                    tracks: s.timeline.tracks.flatMap(track => {
+                        if (track.locked || !track.keyframes.some(kf => kf.id === keyframeId)) return [track];
+                        const keyframes = track.keyframes.filter(kf => kf.id !== keyframeId);
+                        return keyframes.length > 0 ? [{ ...track, keyframes }] : [];
+                    })
                 }
             })),
 
